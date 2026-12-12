@@ -14,6 +14,25 @@ static const char *const TAG = "deskbot";
 enum { WIDTH = 240, HEIGHT = 320, STRIPE_ROWS = 16, BACKLIGHT = 7 };
 static DMA_ATTR uint16_t stripe[WIDTH * STRIPE_ROWS];
 
+static void draw_face(esp_lcd_panel_handle_t panel, esp_lcd_panel_io_handle_t io, bool blinking)
+{
+    for (int y = 0; y < HEIGHT; y += STRIPE_ROWS) {
+        for (int row = 0; row < STRIPE_ROWS; row++) {
+            for (int x = 0; x < WIDTH; x++) {
+                int eye_x = x < WIDTH / 2 ? x - 67 : x - 173;
+                int eye_y = y + row - 145;
+                int eye_height = blinking ? 5 : 38;
+                bool eye = eye_x * eye_x * eye_height * eye_height +
+                           eye_y * eye_y * 25 * 25 <= 25 * 25 * eye_height * eye_height;
+                stripe[row * WIDTH + x] = eye ? 0x7fff : 0x0863;
+            }
+        }
+        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, y, WIDTH, y + STRIPE_ROWS, stripe));
+        // The SPI driver uses the buffer asynchronously.
+        ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io, -1, NULL, 0));
+    }
+}
+
 void app_main(void)
 {
     ESP_LOGI(TAG, "Little Bell Deskbot started");
@@ -41,23 +60,15 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, true));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
     ESP_ERROR_CHECK(gpio_set_direction(BACKLIGHT, GPIO_MODE_OUTPUT));
-    static const struct {
-        const char *name;
-        uint16_t rgb565;
-    } colors[] = {{"red", 0xf800}, {"green", 0x07e0}, {"blue", 0x001f}};
+    draw_face(panel, io, false);
+    ESP_ERROR_CHECK(gpio_set_level(BACKLIGHT, 1));
+    ESP_LOGI(TAG, "Face: eyes open");
     for (;;) {
-        for (size_t c = 0; c < sizeof(colors) / sizeof(colors[0]); ++c) {
-            for (size_t i = 0; i < WIDTH * STRIPE_ROWS; ++i) {
-                stripe[i] = colors[c].rgb565;
-            }
-            for (int y = 0; y < HEIGHT; y += STRIPE_ROWS) {
-                ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, y, WIDTH, y + STRIPE_ROWS, stripe));
-            }
-            // Drain queued pixel transfers before reusing the stripe buffer.
-            ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io, -1, NULL, 0));
-            ESP_ERROR_CHECK(gpio_set_level(BACKLIGHT, 1));
-            ESP_LOGI(TAG, "LCD frame sent: %s", colors[c].name);
-            vTaskDelay(pdMS_TO_TICKS(2000));
-        }
+        vTaskDelay(pdMS_TO_TICKS(3500));
+        draw_face(panel, io, true);
+        ESP_LOGI(TAG, "Face: eyes closed");
+        vTaskDelay(pdMS_TO_TICKS(180));
+        draw_face(panel, io, false);
+        ESP_LOGI(TAG, "Face: eyes open");
     }
 }
