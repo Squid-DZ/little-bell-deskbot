@@ -1,4 +1,5 @@
 #include "driver/gpio.h"
+#include "driver/i2s_std.h"
 #include "driver/spi_master.h"
 #include "esp_attr.h"
 #include "esp_check.h"
@@ -9,10 +10,55 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <math.h>
+#include <stdlib.h>
 
 static const char *const TAG = "deskbot";
 enum { WIDTH = 240, HEIGHT = 320, STRIPE_ROWS = 16, BACKLIGHT = 7 };
 static DMA_ATTR uint16_t stripe[WIDTH * STRIPE_ROWS];
+
+static void audio_task(void *arg)
+{
+    i2s_chan_handle_t tx;
+    i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+    ESP_ERROR_CHECK(i2s_new_channel(&channel, &tx, NULL));
+    i2s_std_config_t config = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(16000),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .mclk = I2S_GPIO_UNUSED,
+            .bclk = 4,
+            .ws = 5,
+            .dout = 6,
+            .din = I2S_GPIO_UNUSED,
+        },
+    };
+    ESP_ERROR_CHECK(i2s_channel_init_std_mode(tx, &config));
+    ESP_ERROR_CHECK(i2s_channel_enable(tx));
+    ESP_LOGI(TAG, "Audio test started: 500 Hz tone, then silence");
+
+    int16_t samples[256 * 2];
+    unsigned position = 0;
+    for (;;) {
+        for (size_t i = 0; i < 256; i++) {
+            unsigned phase = position % 80000;
+            int amplitude = 0;
+            if (phase < 8000) {
+                unsigned ramp = phase < 160 ? phase : (phase >= 7840 ? 7999 - phase : 160);
+                amplitude = (int)(800.0f * ramp / 160.0f * sinf(2.0f * 3.14159265f * 500.0f * phase / 16000.0f));
+            }
+            samples[i * 2] = (int16_t)amplitude;
+            samples[i * 2 + 1] = (int16_t)amplitude;
+            position = (position + 1) % 80000;
+        }
+        size_t written = 0;
+        ESP_ERROR_CHECK(i2s_channel_write(tx, samples, sizeof(samples), &written, 1000));
+        if (written != sizeof(samples)) {
+            ESP_LOGE(TAG, "Incomplete audio write: %u bytes", (unsigned)written);
+            abort();
+        }
+    }
+}
 
 static void draw_face(esp_lcd_panel_handle_t panel, esp_lcd_panel_io_handle_t io, bool blinking)
 {
@@ -36,6 +82,10 @@ static void draw_face(esp_lcd_panel_handle_t panel, esp_lcd_panel_io_handle_t io
 void app_main(void)
 {
     ESP_LOGI(TAG, "Little Bell Deskbot started");
+    if (xTaskCreate(audio_task, "audio", 4096, NULL, 5, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Could not start audio task");
+        abort();
+    }
 
     const spi_bus_config_t bus = {
         .sclk_io_num = 12, .mosi_io_num = 11, .miso_io_num = -1,
