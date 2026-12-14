@@ -30,3 +30,7 @@ USB 连线和构建步骤见 [第 01 阶段手册](docs/01-blank-board.md)。每
 屏幕插头方向、逐线对照及当前进度见 [第 02 阶段 · 屏幕接线](docs/02-lcd.md)。
 
 功放和喇叭的接线见 [第 03 阶段 · 功放与扬声器](docs/03-speaker.md)。
+
+麦克风的接线见 [第 04 阶段 · INMP441 麦克风](docs/04-microphone.md)。
+
+按键录音和自动回放见 [第 05 阶段 · 本地复读](docs/05-playback.md)。
